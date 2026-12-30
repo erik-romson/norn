@@ -37,6 +37,7 @@ from norn.pipelines._decisions_v3 import (
     read_field,
 )
 from norn.pipelines._fix_jira_v3 import (
+    _FENCE_RE,
     V3Paths,
     _headings,
     attribution_lines,
@@ -44,6 +45,7 @@ from norn.pipelines._fix_jira_v3 import (
     human_checklist,
     human_followup_items,
     human_sections,
+    read_pass_log,
     shorten_home,
     subject_problems,
     test_steps,
@@ -55,6 +57,7 @@ from norn.skills import Skill
 from norn.stages.base import BaseStage
 from norn.stages.generate import Generate
 from norn.stages.run_command import RunCommand
+from norn.ui import mask
 
 REWRITE_SCRIPT = str(Path(__file__).resolve().parent / "_commit_rewrite_v3.py")
 
@@ -73,6 +76,13 @@ BODY_END = "<!-- norn:fix_jira_issue_v3:end -->"
 BODY_LIMIT = 60_000
 DETAILS_OPEN = "<details><summary>Full instructions</summary>"
 DETAILS_CLOSE = "</details>"
+
+# Test evidence under ## Testing: the summary lines of the passing gate-3 run
+# and the end of its output, so a reviewer sees what ran without the run dir.
+TEST_RESULTS_MAX_LINES = 40
+TEST_TAIL_LINES = 40
+TEST_LINE_MAX_CHARS = 300
+TEST_NOT_RECORDED = "Test output: not recorded for this test run."
 
 # What `write commit plan`'s prompt shows until the stage runs; the real range
 # is read from rewrite-range.txt then (it does not exist at import time).
@@ -765,6 +775,87 @@ def _section(heading: str, lines: list[str]) -> list[str]:
     return [heading, *lines, ""] if lines else []
 
 
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+# What `echo "=== <label> ==="` in test-cmd.sh prints.
+_TEST_MARKER_RE = re.compile(r"^=== .+ ===$")
+# The summary line of each test runner norn's plans use, one per runner.
+_TEST_RESULT_RES = (
+    # pytest; -q prints the same line without the `=` bars
+    re.compile(r"^(=+ )?\d+ (passed|failed|errors?|skipped|deselected|xfailed|xpassed)\b.*\bin [\d.]+s\b"),
+    re.compile(r"^\[\w+\] Tests run: \d+, Failures: \d+, Errors: \d+, Skipped: \d+$"),  # maven
+    re.compile(r"^\[\w+\] BUILD (SUCCESS|FAILURE)$"),  # maven
+    re.compile(r"^BUILD (SUCCESSFUL|FAILED) in \S+"),  # gradle
+    re.compile(r"^\d+ tests? completed(, \d+ (failed|skipped))*$"),  # gradle
+    re.compile(r"^\s*Tests:?\s+.*\b\d+ (passed|failed|total)\b"),  # jest, vitest
+    re.compile(r"^(ok|FAIL)\s+\S+\s+(\(cached\)|[\d.]+s)"),  # go test
+    re.compile(r"^test result: (ok|FAILED)\. \d+ passed"),  # cargo
+    re.compile(r"^\d+ tests?, \d+ failures?"),  # bats
+)
+
+
+def _evidence_line(line: str) -> str:
+    """*line* made safe to show: no colour codes, no secrets, no fence, bounded."""
+    line = mask(_ANSI_RE.sub("", line)).rstrip()
+    if len(line) > TEST_LINE_MAX_CHARS:
+        line = line[:TEST_LINE_MAX_CHARS] + " …"
+    # A log line that opens a fence would end the block it is shown in.
+    return "\u200b" + line if _FENCE_RE.match(line) else line
+
+
+def test_evidence(output: str) -> tuple[list[str], list[str]]:
+    """``(results, tail)`` of a test run's *output*, ready for a fenced block.
+
+    *results* are the step markers and each runner's summary lines, in order;
+    a marker with no summary line after it is dropped.  *tail* is the end of
+    the output.  Lines an attribution rule would flag are left out of both:
+    the PR body gate refuses them.
+    """
+    lines = [
+        _evidence_line(line)
+        for line in output.splitlines()
+        if not attribution_lines(line)
+    ]
+    results: list[str] = []
+    marker: str | None = None
+    for line in lines:
+        if _TEST_MARKER_RE.match(line):
+            marker = line
+        elif any(regex.match(line) for regex in _TEST_RESULT_RES):
+            if marker is not None:
+                results.append(marker)
+                marker = None
+            results.append(line)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return results[:TEST_RESULTS_MAX_LINES], lines[-TEST_TAIL_LINES:]
+
+
+# Pytest must not collect the helper above as a test.
+test_evidence.__test__ = False  # type: ignore[attr-defined]
+
+
+def _testing_evidence(output: str | None, *, details: bool) -> list[str]:
+    """The ``## Testing`` lines after the step list; *details* adds the output's tail."""
+    if output is None:
+        return ["", TEST_NOT_RECORDED]
+    results, tail = test_evidence(output)
+    lines: list[str] = []
+    if results:
+        lines += ["", "Results:", "```text", *results, "```"]
+    if tail and details:
+        lines += [
+            "",
+            f"<details><summary>Test output (last {len(tail)} lines)</summary>",
+            "",
+            "```text",
+            *tail,
+            "```",
+            "",
+            "</details>",
+        ]
+    return lines
+
+
 def render_pr_body(
     *,
     jira_line: str,
@@ -779,11 +870,15 @@ def render_pr_body(
     testing_line: str,
     test_labels: list[str],
     details: bool,
+    test_output: str | None,
 ) -> str:
     """The marker block of the PR body.
 
     With *details* the human sections go verbatim into a ``<details>`` block;
     without it, a ``Full instructions: <plan path>`` line replaces the block.
+    ``## Testing`` ends with the summary lines of *test_output*, the passing
+    run's output (``None``: it was not recorded), and with *details* its last
+    lines.
     """
     lines = [BODY_START, jira_line, *_lines_kept(summary), ""]
     lines += ["## Commits", *commits, ""]
@@ -796,7 +891,8 @@ def render_pr_body(
     lines += _section("## Follow-ups", followups)
     lines += _section("## Nits (not fixed)", nits)
     lines += _section("## Reword at squash/merge", reword)
-    lines += ["## Testing", testing_line, *[f"- {label}" for label in test_labels], BODY_END]
+    lines += ["## Testing", testing_line, *[f"- {label}" for label in test_labels]]
+    lines += [*_testing_evidence(test_output, details=details), BODY_END]
     return "\n".join(lines) + "\n"
 
 
@@ -901,7 +997,7 @@ class AssemblePrBody(BaseStage):
                 out.append(f"- {sha[:7]} {subject}")
         return out
 
-    def _testing(self, ctx: PipelineContext, tree: str) -> tuple[str, list[str]]:
+    def _testing(self, ctx: PipelineContext, tree: str) -> tuple[str, list[str], str | None]:
         proof = _read_required(ctx, self.paths.test_proof, "the gate-3 test proof").splitlines()
         if len(proof) < 2 or not proof[1].strip():
             raise ShipInputError(
@@ -912,6 +1008,7 @@ class AssemblePrBody(BaseStage):
                 )
             )
         tested = proof[1].strip()
+        output = read_pass_log(resolve_run_path(ctx, self.paths.test_pass_log), proof[0].strip())
         # The proof's tree is HEAD's tree when the tests passed. The review
         # fixes were not committed yet, so that tree lacks them: never show it
         # as the tree the PR ships.
@@ -923,7 +1020,7 @@ class AssemblePrBody(BaseStage):
         # `set -e` is render_test_script's first line, not a test step.
         if script and script[0].strip() == "set -e":
             script = script[1:]
-        return line, test_steps("\n".join(script))
+        return line, test_steps("\n".join(script)), output
 
     def _build(self, ctx: PipelineContext) -> tuple[str, str, list[str]]:
         """``(body with details, body without details, checklist)``."""
@@ -938,7 +1035,7 @@ class AssemblePrBody(BaseStage):
         followups = _lines(_read_required(ctx, self.paths.review_followups, "review-followups.md"))
         followups += followup_items(followups_md)
         nits = _lines(_read_required(ctx, self.paths.review_nits, "review-nits.md"))
-        testing_line, labels = self._testing(ctx, rng["tree"])
+        testing_line, labels, test_output = self._testing(ctx, rng["tree"])
         if self.issue_line is not None:
             issue_line = self.issue_line(summary_line)
         else:
@@ -955,6 +1052,7 @@ class AssemblePrBody(BaseStage):
             reword=self._reword(rng["base"]),
             testing_line=testing_line,
             test_labels=labels,
+            test_output=test_output,
         )
         return (
             render_pr_body(**kwargs, details=True),
@@ -1035,7 +1133,8 @@ def pr_body_problems(
         problems.append("the '## For the human' section is missing, but its sources have items")
     if not expect_human and human:
         problems.append("there is a '## For the human' section, but its sources have no items")
-    if "<details>" in text:
+    # Only the instructions block; the test output under ## Testing is a <details> block too.
+    if DETAILS_OPEN in text:
         checklist = False
         for pos, start in human:
             end = next((i for i, level, _t in heads[pos + 1:] if level <= 2), len(lines))

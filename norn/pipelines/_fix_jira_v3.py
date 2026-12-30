@@ -137,6 +137,11 @@ class V3Paths:
         return self._work("review-tests.log")
 
     @property
+    def test_pass_log(self) -> str:
+        """The output of the passing run that wrote ``test-proof`` (see :func:`write_pass_log`)."""
+        return self._work("review-tests.pass.log")
+
+    @property
     def rewrite_range(self) -> str:
         return self._work("rewrite-range.txt")
 
@@ -415,6 +420,26 @@ def test_steps(script: str) -> list[str]:
 # Pytest must not collect the helper above as a test when this module is imported
 # into a test namespace.
 test_steps.__test__ = False  # type: ignore[attr-defined]
+
+
+# The first line of review-tests.pass.log ties the log to the proof it was
+# written with: a later failing run overwrites review-tests.log, and a proof
+# reused without a rerun keeps the log of the run that earned it.
+_PASS_LOG_KEY = "proof "
+
+
+def write_pass_log(path: str | Path, key: str, output: str) -> None:
+    """Write *output* of a passing test run, tagged with its proof *key*."""
+    Path(path).write_text(f"{_PASS_LOG_KEY}{key}\n{output}")
+
+
+def read_pass_log(path: str | Path, key: str) -> str | None:
+    """The output :func:`write_pass_log` stored for *key*; ``None`` when there is none for it."""
+    file = Path(path)
+    if not file.is_file():
+        return None
+    first, _, output = file.read_text().partition("\n")
+    return output if first == f"{_PASS_LOG_KEY}{key}" else None
 
 
 # ---------------------------------------------------------------------------

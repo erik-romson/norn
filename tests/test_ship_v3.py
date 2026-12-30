@@ -19,7 +19,7 @@ from norn.pipelines._decisions_v3 import (
     ShipDecisionGate,
     WriteDecision,
 )
-from norn.pipelines._fix_jira_v3 import V3Paths, shorten_home
+from norn.pipelines._fix_jira_v3 import V3Paths, shorten_home, write_pass_log
 from norn.pipelines._plan_review_v2 import _TOOLS
 from norn.pipelines._ship_v3 import (
     BODY_END,
@@ -28,6 +28,7 @@ from norn.pipelines._ship_v3 import (
     DETAILS_OPEN,
     HEAD_PREVIEW,
     START_PREVIEW,
+    TEST_NOT_RECORDED,
     AssemblePrBody,
     CheckCommitMessages,
     CheckSkill,
@@ -47,6 +48,7 @@ from norn.pipelines._ship_v3 import (
     pr_summary_prompt,
     render_ship,
     resolve_commit_skill,
+    test_evidence,
 )
 from norn.runner import run_pipeline
 from norn.skills import Skill
@@ -83,6 +85,17 @@ TEST_CMD = (
     "./scripts/lint.sh\n"
     'echo "=== STEP 3: headless tests ==="\n'
     "mvn -B verify\n"
+)
+# What TEST_CMD printed on the passing gate-3 run.
+TEST_OUTPUT = (
+    "=== STEP 1: unit tests ===\n"
+    "........                                                    [100%]\n"
+    "======================== 8 passed in 1.42s ========================\n"
+    "=== STEP 2: lint ===\n"
+    "lint ok\n"
+    "=== STEP 3: headless tests ===\n"
+    "[INFO] Tests run: 12, Failures: 0, Errors: 0, Skipped: 1\n"
+    "[INFO] BUILD SUCCESS\n"
 )
 EXPECTED_CHECKLIST = [
     "- [ ] 1. Flyway patch must be applied to the database repo",
@@ -193,7 +206,9 @@ class ShipEnv:
             f"TITLE: {KEY}: split the slow supplier query\n"
         )
 
-    def write_body_inputs(self, *, nits: str = "", proof_tree: str | None = None) -> None:
+    def write_body_inputs(
+        self, *, nits: str = "", proof_tree: str | None = None, test_output: str | None = TEST_OUTPUT
+    ) -> None:
         p = self.paths
         self.write_plan()
         Path(p.pr_title).write_text(f"{KEY}: split the slow supplier query\n")
@@ -202,6 +217,8 @@ class ShipEnv:
             "The OR join forced a full scan on every lookup.\n"
         )
         Path(p.test_proof).write_text(f"{'0' * 40}\n{proof_tree or self.tree()}\n")
+        if test_output is not None:
+            write_pass_log(p.test_pass_log, "0" * 40, test_output)
         Path(p.test_cmd_sh).write_text(TEST_CMD)
         Path(p.review_followups).write_text(
             "- [ ] C3 Timeout parsing duplicates the config loader (x/Settings.java:12)\n"
@@ -335,8 +352,79 @@ async def test_body_layout_from_the_fixtures(env):
         "- unit tests `uv run pytest tests/ -q`",
         "- lint",
         "- headless tests `mvn -B verify`",
+        "Results:",
+        "```text",
+        "=== STEP 1: unit tests ===",
+        "======================== 8 passed in 1.42s ========================",
+        "=== STEP 3: headless tests ===",
+        "[INFO] Tests run: 12, Failures: 0, Errors: 0, Skipped: 1",
+        "[INFO] BUILD SUCCESS",
+        "```",
+        "<details><summary>Test output (last 8 lines)</summary>",
+        "```text",
+        *TEST_OUTPUT.splitlines(),
+        "```",
+        "</details>",
     ]
     assert Path(checklist_file(env.paths)).read_text().splitlines() == EXPECTED_CHECKLIST
+    assert not pr_body_problems(body, KEY, expect_human=True)
+
+
+@pytest.mark.asyncio
+async def test_testing_says_so_when_the_passing_output_was_not_recorded(env):
+    await _open(env)
+    env.write_body_inputs(test_output=None)
+    assert _section_lines(await _body(env), "## Testing")[-1] == TEST_NOT_RECORDED
+    # A log from another proof is not this proof's evidence.
+    write_pass_log(env.paths.test_pass_log, "1" * 40, TEST_OUTPUT)
+    body = await _body(env)
+    assert _section_lines(body, "## Testing")[-1] == TEST_NOT_RECORDED
+    assert "8 passed" not in body
+
+
+def test_test_evidence_groups_summary_lines_under_their_step():
+    output = (
+        "=== step-1 ===\n"
+        "\x1b[32mBUILD SUCCESSFUL in 4s\x1b[0m\n"
+        "=== step-2 ===\n"
+        "nothing to report\n"
+        "=== step-4 ===\n"
+        "1 failed, 7 passed, 2 skipped in 0.31s\n"
+        "=== step-3 ===\n"
+        "ok  \texample.com/pkg\t0.012s\n"
+        "test result: ok. 4 passed; 0 failed\n"
+        "Tests:       2 failed, 9 passed, 11 total\n"
+        "3 tests, 0 failures\n"
+        "\n\n"
+    )
+    results, tail = test_evidence(output)
+    assert results == [
+        "=== step-1 ===",
+        "BUILD SUCCESSFUL in 4s",
+        "=== step-4 ===",
+        "1 failed, 7 passed, 2 skipped in 0.31s",
+        "=== step-3 ===",
+        "ok  \texample.com/pkg\t0.012s",
+        "test result: ok. 4 passed; 0 failed",
+        "Tests:       2 failed, 9 passed, 11 total",
+        "3 tests, 0 failures",
+    ]
+    assert tail[-1] == "3 tests, 0 failures"
+    assert "\x1b" not in "".join(tail)
+
+
+def test_test_evidence_cannot_break_the_body():
+    output = "```\n~~~ fence\nCo-Authored-By: Someone <s@example.com>\n" + "y" * 500 + "\n"
+    _results, tail = test_evidence(output)
+    assert tail[0] == "\u200b```" and tail[1] == "\u200b~~~ fence"
+    assert not any("Co-Authored-By" in line for line in tail)
+    assert tail[-1].endswith(" …") and len(tail[-1]) < 310
+
+
+def test_test_evidence_masks_secrets(monkeypatch):
+    monkeypatch.setattr("norn.ui._masked_secrets", {"s3cr3t-token"})
+    _results, tail = test_evidence("using s3cr3t-token\n")
+    assert tail == ["using ***"]
 
 
 @pytest.mark.asyncio
@@ -400,7 +488,7 @@ async def test_empty_sources_omit_for_the_human_and_details(env):
     (env.steps / "followups.md").write_text("# Follow-ups\n\n## Unapplied review findings\n\n- [ ] minor C2 x\n")
     body = await _body(env)
     assert "## For the human" not in body
-    assert "<details>" not in body
+    assert DETAILS_OPEN not in body
     assert Path(checklist_file(env.paths)).read_text() == ""
     assert (await PrBodyGate(paths=env.paths, key=KEY).run(_ctx())).success
 
@@ -415,9 +503,13 @@ async def test_huge_details_are_replaced_by_the_plan_path(env):
     )
     (env.steps / "README.md").unlink()
     body = await _body(env)
-    assert "<details>" not in body
+    assert DETAILS_OPEN not in body
     assert f"Full instructions: {shorten_home(str(env.plan))}" in body
     assert "- [ ] 1. Huge" in body
+    # The short body keeps the test results and drops the output's tail.
+    testing = _section_lines(body, "## Testing")
+    assert "[INFO] BUILD SUCCESS" in testing
+    assert "<details>" not in body
     assert len(body) < 60_000
     assert (await PrBodyGate(paths=env.paths, key=KEY).run(_ctx())).success
 
@@ -1238,7 +1330,7 @@ async def test_fetch_note_items_alone_make_a_for_the_human_section(env):
     _without_human_sources(env)
     body = await _body_with(env, extra_checklist=lambda: [NOTE_ITEM])
     assert _section_lines(body, "## For the human") == [NOTE_ITEM]
-    assert "<details>" not in body and "Full instructions" not in body
+    assert DETAILS_OPEN not in body and "Full instructions" not in body
     assert Path(checklist_file(env.paths)).read_text() == f"{NOTE_ITEM}\n"
     assert (await PrBodyGate(paths=env.paths, key=KEY).run(_ctx())).success
 

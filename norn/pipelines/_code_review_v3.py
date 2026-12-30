@@ -53,7 +53,7 @@ from norn.pipelines._decisions_v3 import (
     has_fix,
     parse_code_review,
 )
-from norn.pipelines._fix_jira_v3 import V3Paths, attribution_lines
+from norn.pipelines._fix_jira_v3 import V3Paths, attribution_lines, write_pass_log
 from norn.pipelines._plan_gates_v2 import format_gate_error, front_matter
 from norn.pipelines._plan_review_v2 import _SUBAGENT_LABEL
 from norn.runner import resolve_run_path
@@ -819,6 +819,8 @@ class RunReviewTests(RunCommand):
         tree = _run(self.project_dir, "git", "rev-parse", "HEAD^{tree}")
         if tree.returncode != 0:
             return _repo_fail(tree)
+        # The log first: a proof is only ever written beside the log it was earned with.
+        write_pass_log(resolve_run_path(ctx, self.paths.test_pass_log), key, text)
         proof.write_text(f"{key}\n{tree.stdout.strip()}\n")
         return StageResult(
             name="",

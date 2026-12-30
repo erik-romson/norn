@@ -43,7 +43,7 @@ from norn.pipelines._decisions_v3 import (
     FixesRecordedGate,
     parse_code_review,
 )
-from norn.pipelines._fix_jira_v3 import V3Paths
+from norn.pipelines._fix_jira_v3 import V3Paths, read_pass_log
 from norn.runner import PipelineError, run_pipeline
 from norn.stages.compress_test_log import CompressTestLog
 from norn.stages.generate import Generate
@@ -1072,6 +1072,23 @@ async def test_failed_review_tests_report_the_log_tail(fix_repo):
     assert result.output["returncode"] == 3
     assert "line 1\n" in result.output["stdout"] and "line 50\n" in result.output["stdout"]
     assert not Path(repo.paths.test_proof).exists()
+
+
+@pytest.mark.asyncio
+async def test_a_passing_run_keeps_its_output_beside_the_proof(fix_repo):
+    repo = fix_repo
+    repo.test_cmd('echo "=== unit ===" && echo "== 3 passed in 0.1s =="')
+    stage = RunReviewTests(paths=repo.paths, project_dir=str(repo.root), reuse_proof=False)
+    assert (await stage.run(_ctx())).success
+    key = Path(repo.paths.test_proof).read_text().splitlines()[0]
+    assert read_pass_log(repo.paths.test_pass_log, key) == Path(repo.paths.test_log).read_text()
+    assert "3 passed" in read_pass_log(repo.paths.test_pass_log, key)
+
+    # A later failure overwrites review-tests.log, never the passing run's log.
+    repo.test_cmd("echo broken; exit 1")
+    assert not (await stage.run(_ctx())).success
+    assert "3 passed" in read_pass_log(repo.paths.test_pass_log, key)
+    assert read_pass_log(repo.paths.test_pass_log, "another key") is None
 
 
 # -- The fix loop ------------------------------------------------------------

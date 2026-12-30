@@ -808,6 +808,7 @@ def _body_run(tmp_path: Path) -> Run:
         testing_line="Local, passed on tree 1234567 (gate 3):",
         test_labels=["unit tests"],
         details=False,
+        test_output=None,
     )
     Path(run.paths.pr_body).write_text(body)
     _write_root(run.pr, repo=REPO_NAME, pr="42")
@@ -1214,6 +1215,7 @@ def _prefix_run(tmp_path: Path) -> Run:
         testing_line="Local, passed on tree 1234567 (gate 3):",
         test_labels=["unit tests"],
         details=False,
+        test_output=None,
     )
     Path(paths.pr_body).write_text(body)
     pr = pr_paths(paths)
