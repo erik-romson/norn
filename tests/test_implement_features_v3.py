@@ -1919,6 +1919,21 @@ def test_implement_prompt_has_build_what_was_asked_section() -> None:
     assert "NOT_BUILT" in prompt
 
 
+def test_code_writing_prompts_forbid_sandbox_workarounds() -> None:
+    """A blocked tool means stop and report, never work around it or drop a dependency."""
+    mod = _import_v2(GOOD_DIR)
+    prompts = {
+        "implement": _get_implement_prompt(mod, "step-01-v2-fixture-alpha"),
+        "fix": _get_fix_prompt(mod, "step-01-v2-fixture-alpha"),
+        "aggregate fix": mod._aggregate_fix_prompt(),
+        "review fix": mod._review_fix_prompt(1),
+    }
+    for kind, prompt in prompts.items():
+        assert mod._SANDBOX_RULE in prompt, kind
+    assert "do not work around it" in mod._SANDBOX_RULE
+    assert "Never drop a dependency" in mod._SANDBOX_RULE
+
+
 def test_closeout_prompt_fields_and_limit() -> None:
     """The closeout prompt asks for the richer fields, in order, capped at 900."""
     mod = _import_v2(GOOD_DIR)

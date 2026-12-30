@@ -1236,6 +1236,17 @@ completed_in_run: list[str] = []
 # the passing fix changed.
 _LEARN_STEP_PROOFS: dict[str, str] = {}
 
+# A sandboxed agent once spent 29 minutes copying an SDK, patching a dependency
+# and dropping a required package to run tests that validation runs anyway.
+_SANDBOX_RULE = (
+    "Your shell may be sandboxed. If a build, test, package fetch, socket or "
+    "file write is blocked, do not work around it: no copied SDKs or caches, "
+    "no patched dependencies, no mirror projects, no other hosts. Never drop "
+    "a dependency or file the step asks for to get past a block. Say what was "
+    "blocked in your summary and stop; the pipeline's validation runs outside "
+    "the sandbox."
+)
+
 # ---------------------------------------------------------------------------
 # Forbidden git verbs (used verbatim in every agent prompt)
 # ---------------------------------------------------------------------------
@@ -1304,6 +1315,7 @@ def _implement_prompt(
         "## Completion\n\n"
         "Stop when the step is fully implemented. The pipeline runs the "
         "validation command — do not run it yourself. "
+        f"{_SANDBOX_RULE} "
         "Respond with at most five bullet points summarising what you did.\n"
     )
 
@@ -1362,6 +1374,7 @@ def _fix_prompt(
         "- Do not make unrelated changes\n"
         f"- Do not run any of the following: {forbidden}\n"
         "- Stop after the repair — do not run the validation command yourself\n"
+        f"- {_SANDBOX_RULE}\n"
         "- The pipeline reruns the command only if `git status` changed. If your "
         "repair changed only git-ignored files (stale build output, caches), run "
         f"`touch {_outside_tree_marker_path(name, validation_cmd)}` so it reruns\n"
@@ -1408,6 +1421,7 @@ def _aggregate_fix_prompt() -> str:
         "- Do not make unrelated changes\n"
         f"- Do not run any of the following: {forbidden}\n"
         "- Stop after the repair — do not run the validation command yourself\n"
+        f"- {_SANDBOX_RULE}\n"
         "- A stale gate is a check that held when its step landed but that a later "
         "step's committed, correct work invalidates. Where the check lives decides "
         "what to do:\n"
@@ -3680,6 +3694,7 @@ def _review_fix_prompt(n: int) -> str:
         f"- Do not run any of the following: {forbidden}\n"
         f"- Do not edit `{REVIEW_MD}`\n"
         "- Stop after the fix \u2014 do not run the validation command yourself\n"
+        f"- {_SANDBOX_RULE}\n"
     )
 
 
