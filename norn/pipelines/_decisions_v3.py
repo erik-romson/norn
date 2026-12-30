@@ -615,6 +615,11 @@ def _cut(text: str, width: int) -> str:
 class AutoDecideCodeReview(BaseStage):
     """Auto mode: ``fix`` every non-nit finding, ``skip (auto: nit)`` every nit (D5, A6).
 
+    A minor finding the triage proposed as ``follow-up`` stays a follow-up: such a
+    finding often needs a change outside the repo, and forcing ``fix`` on it makes
+    the fixes-recorded gate fail the run.  Critical and major findings are always
+    fixed.
+
     Acts only on a ``PROPOSED`` file.  Sections outside the ``C<n>`` findings
     (dropped false positives, omitted nits) are never touched.
     """
@@ -646,7 +651,13 @@ class AutoDecideCodeReview(BaseStage):
                     current = sm.group(2).lower() if sm else ""
                 continue
             if in_c and re.match(r"^Disposition:", line, re.IGNORECASE):
-                out[i] = "Disposition: skip (auto: nit)" if current == "nit" else "Disposition: fix"
+                proposed = line.split(":", 1)[1].split()
+                if current == "nit":
+                    out[i] = "Disposition: skip (auto: nit)"
+                elif current == "minor" and proposed and proposed[0].lower() == "follow-up":
+                    out[i] = "Disposition: follow-up (auto: kept)"
+                else:
+                    out[i] = "Disposition: fix"
             elif re.match(r"^STATUS:", line, re.IGNORECASE) and not in_c:
                 out[i] = "STATUS: DECIDED (auto)"
         resolved.write_text("\n".join(out))

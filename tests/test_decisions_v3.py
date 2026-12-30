@@ -417,6 +417,23 @@ async def test_auto_decide_code_review(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_auto_decide_keeps_minor_follow_up(tmp_path):
+    p = tmp_path / "r.md"
+    p.write_text(
+        _review(
+            _finding(1, "minor", "follow-up"),
+            _finding(2, "critical", "follow-up"),
+            _finding(3, "major", "follow-up"),
+        )
+    )
+    assert (await AutoDecideCodeReview(path=str(p)).run(_ctx())).success
+    review = parse_code_review(p.read_text())
+    assert [f.disposition for f in review.findings] == ["follow-up", "fix", "fix"]
+    assert "Disposition: follow-up (auto: kept)" in p.read_text()
+    assert review.problems == []
+
+
+@pytest.mark.asyncio
 async def test_auto_decide_code_review_leaves_decided_alone(tmp_path):
     p = tmp_path / "r.md"
     text = _review(_finding(1, "major", "skip"), status="DECIDED")
