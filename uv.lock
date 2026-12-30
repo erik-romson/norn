@@ -328,19 +328,21 @@ wheels = [
 
 [[package]]
 name = "claude-agent-sdk"
-version = "0.1.50"
+version = "0.2.205"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
+    { name = "jsonschema" },
     { name = "mcp" },
+    { name = "sniffio" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/24/eb/42a7027a02d3827c6e49f97375a00e6da4708f81295d9afa1a0009ce4abd/claude_agent_sdk-0.1.50.tar.gz", hash = "sha256:e15157792857ecb55274a71f08981efcfda2e169bee7894cbdc245d05ac43203", size = 99070, upload-time = "2026-03-20T23:00:58.646Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b3/43/735839ee66261422d6ce1b87a9427cd3b148de66e2c357c3050c69ceb88c/claude_agent_sdk-0.2.205.tar.gz", hash = "sha256:6dd393ba1486fdaf1570f74bff1e582f03502d6466f4503899c8249633f7dbb6", size = 463973, upload-time = "2026-12-24T04:37:32.482Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b2/97/66bc98d5026dbed68b7469a4990de71d8c40d19713e37dafacf32ba3be3b/claude_agent_sdk-0.1.50-py3-none-macosx_11_0_arm64.whl", hash = "sha256:858b1822451209b2c3ad8df27458168d29ac19fd628680853f7707ea017fea73", size = 58223299, upload-time = "2026-03-20T23:01:01.742Z" },
-    { url = "https://files.pythonhosted.org/packages/35/0d/65dda40016faa30a63a950d48b400ad26913e8e333e418651faf04d20673/claude_agent_sdk-0.1.50-py3-none-macosx_11_0_x86_64.whl", hash = "sha256:44e75b9d076bd6030742729f99eb38777b80f052b22338d0a028d8190fc59e52", size = 61019645, upload-time = "2026-03-20T23:01:04.742Z" },
-    { url = "https://files.pythonhosted.org/packages/ec/c0/e5c7c6b9e378553fe24bb5367caede725e274a494b6d126e719971c53b8b/claude_agent_sdk-0.1.50-py3-none-manylinux_2_17_aarch64.whl", hash = "sha256:7363d431dc6efd83fa658a045e14fa4357440352b548002bfb9096d8f04d143c", size = 74590847, upload-time = "2026-03-20T23:01:07.899Z" },
-    { url = "https://files.pythonhosted.org/packages/3d/af/658a28cb070e0b59ac98e88411536f6f9b8d81e8ddde9a8340106b0b8b0f/claude_agent_sdk-0.1.50-py3-none-manylinux_2_17_x86_64.whl", hash = "sha256:493d8cc43f4166291606749cf47b03e822f03b7f371cc77af697564017ccf579", size = 75231505, upload-time = "2026-03-20T23:01:11.45Z" },
-    { url = "https://files.pythonhosted.org/packages/41/44/ff1f2c137406392fa0a69e3c3ff37150267da664decddb6dee83b80ba162/claude_agent_sdk-0.1.50-py3-none-win_amd64.whl", hash = "sha256:2e44caf3e5bce56e26a18158acf3e1c2c2784cf8fa15e425afe92816c987eb1a", size = 75846174, upload-time = "2026-03-20T23:01:15.277Z" },
+    { url = "https://files.pythonhosted.org/packages/30/d1/955ffaec8f75758d9e6805322be947bc506524ad7af3b16fb3bff854220c/claude_agent_sdk-0.2.205-py3-none-macosx_11_0_arm64.whl", hash = "sha256:d444f2eb02c3af346aed5b34b4631778f4dca2527e5d670125b43efc876391da", size = 151486669, upload-time = "2026-12-24T04:37:38.047Z" },
+    { url = "https://files.pythonhosted.org/packages/53/36/a7d4a1e2f2f4e4da38748db0a3e5050433f0c5288214e8831e1fa3709df3/claude_agent_sdk-0.2.205-py3-none-macosx_11_0_x86_64.whl", hash = "sha256:fb5b4c846c4eed689276bf4971dacd98370640384d4079b747a36ddb6c471bc1", size = 152735222, upload-time = "2026-12-24T04:37:43.188Z" },
+    { url = "https://files.pythonhosted.org/packages/89/c6/e9eab4941bb51267313f0577715f2aabbe4caf01ce68b89675c98dd2159f/claude_agent_sdk-0.2.205-py3-none-manylinux_2_17_aarch64.whl", hash = "sha256:c6e9fb6d6eac3a9b5486aac2e7f34ee13807b5022f869f77199752b62e2f1ade", size = 160586342, upload-time = "2026-12-24T04:37:48.438Z" },
+    { url = "https://files.pythonhosted.org/packages/2f/9a/d850ff6fa0a7bea49192bec8320ba8eae0c3d2404c1a44dcff28380104ee/claude_agent_sdk-0.2.205-py3-none-manylinux_2_17_x86_64.whl", hash = "sha256:54c62ab2fca0ba1ecb5c6b90949e2bd67a0de24390534252a5170a984974ffa8", size = 158380888, upload-time = "2026-12-24T04:37:54.521Z" },
+    { url = "https://files.pythonhosted.org/packages/b2/57/e637f4c8bf4add7de33727000405f4e9dc814ab8185fd3b51de18fdf3221/claude_agent_sdk-0.2.205-py3-none-win_amd64.whl", hash = "sha256:93705641da3be6169cd3320677a9fede05d81e3ca188e613d7d6de4c4b46ba8c", size = 161077472, upload-time = "2026-12-24T04:38:00.401Z" },
 ]
 
 [[package]]
