@@ -37,7 +37,6 @@ from norn.pipelines._decisions_v3 import (
     read_field,
 )
 from norn.pipelines._fix_jira_v3 import (
-    _FENCE_RE,
     V3Paths,
     _headings,
     attribution_lines,
@@ -77,12 +76,12 @@ BODY_LIMIT = 60_000
 DETAILS_OPEN = "<details><summary>Full instructions</summary>"
 DETAILS_CLOSE = "</details>"
 
-# Test evidence under ## Testing: the summary lines of the passing gate-3 run
-# and the end of its output, so a reviewer sees what ran without the run dir.
+# Test evidence under ## Testing: the summary lines of the passing gate-3 run,
+# so a reviewer sees what ran without the run dir.
 TEST_RESULTS_MAX_LINES = 40
-TEST_TAIL_LINES = 40
 TEST_LINE_MAX_CHARS = 300
 TEST_NOT_RECORDED = "Test output: not recorded for this test run."
+TEST_NO_SUMMARY = "Test output: no known test summary line in it."
 
 # What `write commit plan`'s prompt shows until the stage runs; the real range
 # is read from rewrite-range.txt then (it does not exist at import time).
@@ -794,30 +793,28 @@ _TEST_RESULT_RES = (
 
 
 def _evidence_line(line: str) -> str:
-    """*line* made safe to show: no colour codes, no secrets, no fence, bounded."""
+    """*line* made safe to show: no colour codes, no registered secrets, no HTML comment, bounded."""
     line = mask(_ANSI_RE.sub("", line)).rstrip()
     if len(line) > TEST_LINE_MAX_CHARS:
         line = line[:TEST_LINE_MAX_CHARS] + " …"
-    # A log line that opens a fence would end the block it is shown in.
-    return "\u200b" + line if _FENCE_RE.match(line) else line
+    # A copied BODY_END would end the block a later sync replaces.
+    return line.replace("<!--", "<\u200b!--")
 
 
-def test_evidence(output: str) -> tuple[list[str], list[str]]:
-    """``(results, tail)`` of a test run's *output*, ready for a fenced block.
+def test_evidence(output: str) -> list[str]:
+    """The step markers and each runner's summary lines of a test run's *output*, in order.
 
-    *results* are the step markers and each runner's summary lines, in order;
-    a marker with no summary line after it is dropped.  *tail* is the end of
-    the output.  Lines an attribution rule would flag are left out of both:
-    the PR body gate refuses them.
+    A marker with no summary line after it is dropped.  Nothing else of the
+    output is returned: raw test output may hold secrets norn does not know
+    about, and the PR body is published.  Lines an attribution rule would flag
+    are left out, since the PR body gate refuses them.
     """
-    lines = [
-        _evidence_line(line)
-        for line in output.splitlines()
-        if not attribution_lines(line)
-    ]
     results: list[str] = []
     marker: str | None = None
-    for line in lines:
+    for raw in output.splitlines():
+        if attribution_lines(raw):
+            continue
+        line = _evidence_line(raw)
         if _TEST_MARKER_RE.match(line):
             marker = line
         elif any(regex.match(line) for regex in _TEST_RESULT_RES):
@@ -825,35 +822,21 @@ def test_evidence(output: str) -> tuple[list[str], list[str]]:
                 results.append(marker)
                 marker = None
             results.append(line)
-    while lines and not lines[-1].strip():
-        lines.pop()
-    return results[:TEST_RESULTS_MAX_LINES], lines[-TEST_TAIL_LINES:]
+    return results[:TEST_RESULTS_MAX_LINES]
 
 
 # Pytest must not collect the helper above as a test.
 test_evidence.__test__ = False  # type: ignore[attr-defined]
 
 
-def _testing_evidence(output: str | None, *, details: bool) -> list[str]:
-    """The ``## Testing`` lines after the step list; *details* adds the output's tail."""
+def _testing_evidence(output: str | None) -> list[str]:
+    """The ``## Testing`` lines after the step list."""
     if output is None:
         return ["", TEST_NOT_RECORDED]
-    results, tail = test_evidence(output)
-    lines: list[str] = []
-    if results:
-        lines += ["", "Results:", "```text", *results, "```"]
-    if tail and details:
-        lines += [
-            "",
-            f"<details><summary>Test output (last {len(tail)} lines)</summary>",
-            "",
-            "```text",
-            *tail,
-            "```",
-            "",
-            "</details>",
-        ]
-    return lines
+    results = test_evidence(output)
+    if not results:
+        return ["", TEST_NO_SUMMARY]
+    return ["", "Results:", "```text", *results, "```"]
 
 
 def render_pr_body(
@@ -877,8 +860,7 @@ def render_pr_body(
     With *details* the human sections go verbatim into a ``<details>`` block;
     without it, a ``Full instructions: <plan path>`` line replaces the block.
     ``## Testing`` ends with the summary lines of *test_output*, the passing
-    run's output (``None``: it was not recorded), and with *details* its last
-    lines.
+    run's output (``None``: it was not recorded).
     """
     lines = [BODY_START, jira_line, *_lines_kept(summary), ""]
     lines += ["## Commits", *commits, ""]
@@ -892,7 +874,7 @@ def render_pr_body(
     lines += _section("## Nits (not fixed)", nits)
     lines += _section("## Reword at squash/merge", reword)
     lines += ["## Testing", testing_line, *[f"- {label}" for label in test_labels]]
-    lines += [*_testing_evidence(test_output, details=details), BODY_END]
+    lines += [*_testing_evidence(test_output), BODY_END]
     return "\n".join(lines) + "\n"
 
 
@@ -1108,6 +1090,9 @@ def pr_body_problems(
         problems.append(f"the end marker {BODY_END} is missing")
     if has_start and has_end and text.index(BODY_START) > text.index(BODY_END):
         problems.append("the end marker comes before the start marker")
+    for marker in (BODY_START, BODY_END):
+        if text.count(marker) > 1:
+            problems.append(f"the marker {marker} appears {text.count(marker)} times; it must appear once")
 
     lines = text.splitlines()
     if has_start:
@@ -1133,7 +1118,6 @@ def pr_body_problems(
         problems.append("the '## For the human' section is missing, but its sources have items")
     if not expect_human and human:
         problems.append("there is a '## For the human' section, but its sources have no items")
-    # Only the instructions block; the test output under ## Testing is a <details> block too.
     if DETAILS_OPEN in text:
         checklist = False
         for pos, start in human:

@@ -28,6 +28,7 @@ from norn.pipelines._ship_v3 import (
     DETAILS_OPEN,
     HEAD_PREVIEW,
     START_PREVIEW,
+    TEST_NO_SUMMARY,
     TEST_NOT_RECORDED,
     AssemblePrBody,
     CheckCommitMessages,
@@ -360,11 +361,6 @@ async def test_body_layout_from_the_fixtures(env):
         "[INFO] Tests run: 12, Failures: 0, Errors: 0, Skipped: 1",
         "[INFO] BUILD SUCCESS",
         "```",
-        "<details><summary>Test output (last 8 lines)</summary>",
-        "```text",
-        *TEST_OUTPUT.splitlines(),
-        "```",
-        "</details>",
     ]
     assert Path(checklist_file(env.paths)).read_text().splitlines() == EXPECTED_CHECKLIST
     assert not pr_body_problems(body, KEY, expect_human=True)
@@ -397,8 +393,7 @@ def test_test_evidence_groups_summary_lines_under_their_step():
         "3 tests, 0 failures\n"
         "\n\n"
     )
-    results, tail = test_evidence(output)
-    assert results == [
+    assert test_evidence(output) == [
         "=== step-1 ===",
         "BUILD SUCCESSFUL in 4s",
         "=== step-4 ===",
@@ -409,22 +404,42 @@ def test_test_evidence_groups_summary_lines_under_their_step():
         "Tests:       2 failed, 9 passed, 11 total",
         "3 tests, 0 failures",
     ]
-    assert tail[-1] == "3 tests, 0 failures"
-    assert "\x1b" not in "".join(tail)
+
+
+def test_test_evidence_never_shows_raw_output():
+    output = "Authorization: Bearer abc123\n```\nCo-Authored-By: Someone <s@example.com>\n8 passed in 1.42s\n"
+    assert test_evidence(output) == ["8 passed in 1.42s"]
 
 
 def test_test_evidence_cannot_break_the_body():
-    output = "```\n~~~ fence\nCo-Authored-By: Someone <s@example.com>\n" + "y" * 500 + "\n"
-    _results, tail = test_evidence(output)
-    assert tail[0] == "\u200b```" and tail[1] == "\u200b~~~ fence"
-    assert not any("Co-Authored-By" in line for line in tail)
-    assert tail[-1].endswith(" …") and len(tail[-1]) < 310
+    long = "8 passed, " + "y" * 500 + " in 1.42s"
+    results = test_evidence(f"=== {BODY_END} ===\n8 passed in 1.42s {BODY_START}\n{long}\n")
+    assert len(results) == 2
+    assert not any("<!--" in line for line in results)
 
 
 def test_test_evidence_masks_secrets(monkeypatch):
     monkeypatch.setattr("norn.ui._masked_secrets", {"s3cr3t-token"})
-    _results, tail = test_evidence("using s3cr3t-token\n")
-    assert tail == ["using ***"]
+    assert test_evidence("=== run s3cr3t-token ===\n8 passed in 1.42s\n") == [
+        "=== run *** ===",
+        "8 passed in 1.42s",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_testing_says_so_when_the_output_has_no_summary_line(env):
+    await _open(env)
+    env.write_body_inputs(test_output="token abc123\nall good\n")
+    body = await _body(env)
+    assert _section_lines(body, "## Testing")[-1] == TEST_NO_SUMMARY
+    assert "abc123" not in body
+
+
+def test_pr_body_problems_flags_a_repeated_marker():
+    body = f"{BODY_START}\nJira: {KEY} x\n## Commits\n{BODY_END}\n{BODY_END}\n"
+    assert pr_body_problems(body, KEY, expect_human=False) == [
+        f"the marker {BODY_END} appears 2 times; it must appear once"
+    ]
 
 
 @pytest.mark.asyncio
@@ -506,10 +521,7 @@ async def test_huge_details_are_replaced_by_the_plan_path(env):
     assert DETAILS_OPEN not in body
     assert f"Full instructions: {shorten_home(str(env.plan))}" in body
     assert "- [ ] 1. Huge" in body
-    # The short body keeps the test results and drops the output's tail.
-    testing = _section_lines(body, "## Testing")
-    assert "[INFO] BUILD SUCCESS" in testing
-    assert "<details>" not in body
+    assert "[INFO] BUILD SUCCESS" in _section_lines(body, "## Testing")
     assert len(body) < 60_000
     assert (await PrBodyGate(paths=env.paths, key=KEY).run(_ctx())).success
 
